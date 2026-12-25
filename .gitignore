@@ -1,0 +1,4 @@
+bazel-*
+*.tab
+*.bin.xz
+winning*.bin

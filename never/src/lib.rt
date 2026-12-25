@@ -1,0 +1,514 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Tetris without hold or preview against a villain, and a checker for a strategy that never loses.
+
+ghost { from native.List use get_elem? as item_at, drop };
+
+#[derive(Clone, Copy)]
+pub enum Piece {
+    I,
+    O,
+    T,
+    S,
+    Z,
+    J,
+    L,
+}
+
+/// The pieces that are left in the bag.
+#[derive(Clone, Copy)]
+pub struct Bag {
+    pub i: bool,
+    pub o: bool,
+    pub t: bool,
+    pub s: bool,
+    pub z: bool,
+    pub j: bool,
+    pub l: bool,
+}
+
+/// One place on the table: a position in the first three numbers (see `specs/Table.antt`), and what to do there.
+/// An unused place is all zeros: a position with nothing left in the bag, which never comes up and asks nothing.
+#[derive(Clone, Copy)]
+pub struct Slot {
+    pub low: u64,
+    pub middle: u64,
+    pub high: u64,
+    /// One byte for each piece, I first: turn * 10 + column.
+    pub hints: u64,
+}
+
+/// The rows of a piece packed into one number, ten bits each, and how many there are.
+fn shape(piece: Piece, turn: u64) -> (u64, u64)
+    ensures { specs.table.rows result.0 result.1 ≡ specs.rules.shape piece turn }
+{
+    match piece {
+        Piece::I => if turn == 0 { (15, 1) } else { (1074791425, 4) },
+        Piece::O => (3075, 2),
+        Piece::T => if turn == 0 { (2055, 2) } else if turn == 1 { (1051649, 3) } else if turn == 2 { (7170, 2) } else { (2100226, 3) },
+        Piece::S => if turn == 0 { (6147, 2) } else { (1051650, 3) },
+        Piece::Z => if turn == 0 { (3078, 2) } else { (2100225, 3) },
+        Piece::J => if turn == 0 { (1031, 2) } else if turn == 1 { (3146753, 3) } else if turn == 2 { (7172, 2) } else { (2099203, 3) },
+        Piece::L => if turn == 0 { (4103, 2) } else if turn == 1 { (1049603, 3) } else if turn == 2 { (7169, 2) } else { (3147778, 3) },
+    }
+}
+
+fn power(column: u64) -> u64
+    requires { column < 10 }
+    ensures { result ≡ 2 ^ column }
+    ensures small { result ≤ 512 }
+{
+    if column == 0 { 1 } else if column == 1 { 2 } else if column == 2 { 4 } else if column == 3 { 8 } else if column == 4 { 16 }
+    else if column == 5 { 32 } else if column == 6 { 64 } else if column == 7 { 128 } else if column == 8 { 256 } else { 512 }
+}
+
+/// Writes down a piece, turned and moved to the right.
+fn place(piece: Piece, turn: u64, column: u64, out: &mut Vec<u64>)
+    requires column { column < 10 }
+    ensures { out.new ≡ specs.rules.across column (specs.rules.shape piece turn) }
+{
+    out.clear();
+    let by = power(column);
+    let (code, count) = shape(piece, turn);
+    let mut rest = code;
+    let mut left = count;
+    while left > 0 {
+        out.push((rest & 1023) * by);
+        rest = rest / 1024;
+        left -= 1;
+    }
+}
+
+fn free(board: &[u64], piece: &[u64], height: usize, i: usize) -> bool
+    requires inside { i ≤ length piece.now }
+    requires small { height + length piece.now < 2 ^ 63 }
+    ensures { result ≡ specs.rules.free (drop (height + i) board.now) (drop i piece.now) }
+{
+    if i == piece.len() {
+        return true;
+    }
+    if height + i >= board.len() {
+        return true;
+    }
+    if (board[height + i] & piece[i]) != 0 {
+        return false;
+    }
+    free(board, piece, height, i + 1)
+}
+
+fn fall(board: &[u64], piece: &[u64], height: usize) -> usize
+    requires inside { height ≤ length board.now }
+    requires small { length board.now + length piece.now < 2 ^ 63 }
+    ensures { result ≡ specs.rules.fall board.now piece.now height }
+    ensures inside { result ≤ height }
+{
+    if height == 0 {
+        return 0;
+    }
+    if free(board, piece, height - 1, 0) {
+        return fall(board, piece, height - 1);
+    }
+    height
+}
+
+/// One row of the board after a piece has landed.
+fn landed_row(board: &[u64], piece: &[u64], height: usize, at: usize) -> u64
+    requires low { height ≤ length board.now }
+    requires small { length board.now + length piece.now < 2 ^ 63 }
+    requires inside { at < length board.now + length piece.now }
+    requires more { (at < length board.now) ⊎ (at < height + length piece.now) }
+    ensures {
+        specs.rules.add (height - at) (drop at board.now) (drop (at - height) piece.now)
+            ≡ result ∷ specs.rules.add (height - (at + 1)) (drop (at + 1) board.now) (drop ((at + 1) - height) piece.now)
+    }
+{
+    if at < height {
+        return board[at];
+    }
+    if at - height >= piece.len() {
+        return board[at];
+    }
+    if at >= board.len() {
+        return piece[at - height];
+    }
+    board[at] | piece[at - height]
+}
+
+/// Adds a piece to the board, and takes away the full rows.
+fn settle(board: &[u64], piece: &[u64], height: usize, out: &mut Vec<u64>)
+    requires low { height ≤ length board.now }
+    requires small { length board.now + length piece.now < 2 ^ 63 }
+    ensures { out.new ≡ specs.rules.clear (specs.rules.add height board.now piece.now) }
+{
+    out.clear();
+    let mut at = 0;
+    while at < board.len() || at < height + piece.len() {
+        let row = landed_row(board, piece, height, at);
+        if row != 1023 {
+            out.push(row);
+        }
+        at += 1;
+    }
+}
+
+fn between_walls(piece: &[u64], i: usize) -> bool
+    requires inside { i ≤ length piece.now }
+    ensures { result ≡ specs.rules.between_walls (drop i piece.now) }
+{
+    if i == piece.len() {
+        return true;
+    }
+    if piece[i] >= 1024 {
+        return false;
+    }
+    between_walls(piece, i + 1)
+}
+
+/// Drops a piece, and writes down the board that is left. `false`: that isn't allowed, or it loses.
+fn drop_piece(board: &[u64], piece: &[u64], out: &mut Vec<u64>) -> bool
+    requires small { length board.now + length piece.now < 2 ^ 63 }
+    ensures { result ≡ true → specs.rules.drop_piece board.now piece.now ≡ Some out.new }
+{
+    if !between_walls(piece, 0) {
+        return false;
+    }
+    let height = fall(board, piece, board.len());
+    if height + piece.len() > 20 {
+        return false;
+    }
+    settle(board, piece, height, out);
+    true
+}
+
+/// Drops `piece` with this turn and column. `moved` is only room to work in.
+pub fn dropped(board: &[u64], piece: Piece, turn: u64, column: u64, moved: &mut Vec<u64>, out: &mut Vec<u64>) -> bool
+    requires column { column < 10 }
+    ensures {
+        result ≡ true → specs.rules.drop_piece board.now (specs.rules.across column (specs.rules.shape piece turn)) ≡ Some out.new
+    }
+{
+    place(piece, turn, column, moved);
+    if board.len() >= 1000 || moved.len() >= 1000 {
+        return false;
+    }
+    drop_piece(board, moved, out)
+}
+
+fn has(bag: Bag, piece: Piece) -> bool
+    ensures { result ≡ specs.rules.has bag piece }
+{
+    match piece {
+        Piece::I => bag.i,
+        Piece::O => bag.o,
+        Piece::T => bag.t,
+        Piece::S => bag.s,
+        Piece::Z => bag.z,
+        Piece::J => bag.j,
+        Piece::L => bag.l,
+    }
+}
+
+fn without(bag: Bag, piece: Piece) -> Bag
+    ensures { result ≡ specs.rules.without bag piece }
+{
+    let Bag { i, o, t, s, z, j, l } = bag;
+    match piece {
+        Piece::I => Bag { i: false, o, t, s, z, j, l },
+        Piece::O => Bag { i, o: false, t, s, z, j, l },
+        Piece::T => Bag { i, o, t: false, s, z, j, l },
+        Piece::S => Bag { i, o, t, s: false, z, j, l },
+        Piece::Z => Bag { i, o, t, s, z: false, j, l },
+        Piece::J => Bag { i, o, t, s, z, j: false, l },
+        Piece::L => Bag { i, o, t, s, z, j, l: false },
+    }
+}
+
+fn take_out(bag: Bag, piece: Piece) -> Bag
+    ensures { result ≡ specs.rules.take_out bag piece }
+{
+    let left = without(bag, piece);
+    if left.i || left.o || left.t || left.s || left.z || left.j || left.l {
+        left
+    } else {
+        Bag { i: true, o: true, t: true, s: true, z: true, j: true, l: true }
+    }
+}
+
+fn bag_of(n: u64) -> Bag
+    ensures { result ≡ specs.table.bag n }
+{
+    Bag {
+        i: n % 2 == 1,
+        o: n / 2 % 2 == 1,
+        t: n / 4 % 2 == 1,
+        s: n / 8 % 2 == 1,
+        z: n / 16 % 2 == 1,
+        j: n / 32 % 2 == 1,
+        l: n / 64 % 2 == 1,
+    }
+}
+
+fn same_bag(a: Bag, b: Bag) -> bool
+    ensures { result ≡ true → a ≡ b }
+{
+    a.i == b.i && a.o == b.o && a.t == b.t && a.s == b.s && a.z == b.z && a.j == b.j && a.l == b.l
+}
+
+fn same_rows(a: &[u64], b: &[u64]) -> bool
+    ensures { result ≡ true → a.now ≡ b.now }
+{
+    a == b
+}
+
+/// Unpacks rows, on top of those that are there.
+fn add_rows(key: u64, count: u64, out: &mut Vec<u64>)
+    ensures { out.new ≡ out.old ++ specs.table.rows key count }
+{
+    let mut left = count;
+    let mut rest = key;
+    while left > 0 {
+        out.push(rest & 1023);
+        rest = rest / 1024;
+        left -= 1;
+    }
+}
+
+fn six(n: u64) -> u64
+    ensures { result ≡ specs.table.six n }
+{
+    if n <= 6 { n } else { 6 }
+}
+
+fn less(n: u64, by: u64) -> u64
+    ensures { result ≡ n - by }
+{
+    if n <= by { 0 } else { n - by }
+}
+
+/// Unpacks a board.
+fn unpack(slot: Slot, out: &mut Vec<u64>)
+    ensures { out.new ≡ specs.table.board slot.low slot.middle slot.high (slot.high / 1099511627776) }
+{
+    let count = slot.high / 1099511627776;
+    out.clear();
+    add_rows(slot.low, six(count), out);
+    add_rows(slot.middle, six(less(count, 6)), out);
+    add_rows(slot.high, less(count, 12), out);
+}
+
+/// Some rows packed into one number. Nothing is promised: `listed` compares what is on the table.
+fn packed(board: &[u64], from: usize, to: usize) -> u64 {
+    let mut key: u64 = 0;
+    let mut i = if to < board.len() { to } else { board.len() };
+    while i > from {
+        i -= 1;
+        if i < board.len() {
+            key = (key << 10) | board[i];
+        }
+    }
+    key
+}
+
+/// Where a position is on the table. It's a hash table, but nothing is promised: `listed` looks at what is there.
+fn find(table: &[Slot], board: &[u64], bag: Bag) -> usize {
+    if table.len() == 0 {
+        return 0;
+    }
+    let low = packed(board, 0, 6);
+    let middle = packed(board, 6, 12);
+    let left = (bag.i as u64) | ((bag.o as u64) << 1) | ((bag.t as u64) << 2) | ((bag.s as u64) << 3)
+        | ((bag.z as u64) << 4) | ((bag.j as u64) << 5) | ((bag.l as u64) << 6);
+    let high = packed(board, 12, 15) | (left << 32) | ((board.len() as u64) << 40);
+    let mut mix = low.wrapping_mul(11400714819323198485) ^ middle;
+    mix = (mix ^ (mix >> 32)).wrapping_mul(15485907490157362579) ^ high;
+    mix = (mix ^ (mix >> 29)).wrapping_mul(11400714819323198485);
+    mix = mix ^ (mix >> 32);
+    let mut at = (mix % (table.len() as u64)) as usize;
+    let mut tries: usize = 100000;
+    while tries > 0 {
+        tries -= 1;
+        if at >= table.len() {
+            at = 0;
+        }
+        if at < table.len() {
+            let slot = table[at];
+            if slot.high == high && slot.low == low && slot.middle == middle {
+                return at;
+            }
+            if slot.high == 0 {
+                return 0;
+            }
+        }
+        at = at.wrapping_add(1);
+    }
+    0
+}
+
+/// Is this position on the table? `room` is only room to work in.
+fn listed(table: &[Slot], board: &[u64], bag: Bag, room: &mut Vec<u64>) -> bool
+    ensures { result ≡ true → specs.table.Listed table.now (specs.table.position board.now bag) }
+{
+    let at = find(table, board, bag);
+    if at >= table.len() {
+        return false;
+    }
+    let slot = table[at];
+    unpack(slot, room);
+    same_rows(room, board) && same_bag(bag_of(slot.high / 4294967296), bag)
+}
+
+/// Does what the hint says. Is that allowed, and is the next position on the table?
+fn answered(table: &[Slot], hint: u64, board: &[u64], bag: Bag, sent: Piece, moved: &mut Vec<u64>, next: &mut Vec<u64>, room: &mut Vec<u64>) -> bool
+    ensures { result ≡ true → specs.table.Answered table.now (specs.table.position board.now bag) sent }
+{
+    if !dropped(board, sent, hint / 10, hint % 10, moved, next) {
+        return false;
+    }
+    listed(table, next, take_out(bag, sent), room)
+}
+
+fn answered_if_sent(table: &[Slot], hint: u64, board: &[u64], bag: Bag, sent: Piece, moved: &mut Vec<u64>, next: &mut Vec<u64>, room: &mut Vec<u64>) -> bool
+    ensures {
+        result ≡ true → specs.rules.has bag sent ≡ true
+            → specs.table.Answered table.now (specs.table.position board.now bag) sent
+    }
+{
+    if !has(bag, sent) {
+        return true;
+    }
+    answered(table, hint, board, bag, sent, moved, next, room)
+}
+
+/// Can the player answer everything here, and stay on the table?
+fn all_answered(table: &[Slot], hints: u64, board: &[u64], bag: Bag, moved: &mut Vec<u64>, next: &mut Vec<u64>, room: &mut Vec<u64>) -> bool
+    ensures { result ≡ true → specs.table.AllAnswered table.now (specs.table.position board.now bag) }
+{
+    if !answered_if_sent(table, hints / 1 % 256, board, bag, Piece::I, moved, next, room) {
+        return false;
+    }
+    if !answered_if_sent(table, hints / 256 % 256, board, bag, Piece::O, moved, next, room) {
+        return false;
+    }
+    if !answered_if_sent(table, hints / 65536 % 256, board, bag, Piece::T, moved, next, room) {
+        return false;
+    }
+    if !answered_if_sent(table, hints / 16777216 % 256, board, bag, Piece::S, moved, next, room) {
+        return false;
+    }
+    if !answered_if_sent(table, hints / 4294967296 % 256, board, bag, Piece::Z, moved, next, room) {
+        return false;
+    }
+    if !answered_if_sent(table, hints / 1099511627776 % 256, board, bag, Piece::J, moved, next, room) {
+        return false;
+    }
+    if !answered_if_sent(table, hints / 281474976710656 % 256, board, bag, Piece::L, moved, next, room) {
+        return false;
+    }
+    true
+}
+
+/// Checks the places from `from` up to `to`.
+fn check_part(table: &[Slot], from: usize, to: usize) -> bool
+    ensures { result ≡ true → specs.table.AllBetween table.now from to }
+{
+    let mut board = Vec::new();
+    let mut moved = Vec::new();
+    let mut next = Vec::new();
+    let mut room = Vec::new();
+    let mut at = from;
+    while at < to {
+        if at >= table.len() {
+            return false;
+        }
+        let slot = table[at];
+        unpack(slot, &mut board);
+        if !all_answered(table, slot.hints, &board, bag_of(slot.high / 4294967296), &mut moved, &mut next, &mut room) {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// Is the empty board with a full bag on the table?
+fn start_listed(table: &[Slot]) -> bool
+    ensures { result ≡ true → specs.table.Listed table.now specs.rules.start }
+{
+    let board = Vec::new();
+    let mut room = Vec::new();
+    listed(table, &board, Bag { i: true, o: true, t: true, s: true, z: true, j: true, l: true }, &mut room)
+}
+
+/// Checks a strategy: a table of positions, with a hint for each piece. If it says yes, the player never loses.
+pub fn check(table: &[Slot]) -> bool
+    ensures { result ≡ true → specs.rules.NeverLoses }
+{
+    if !start_listed(table) {
+        return false;
+    }
+    check_part(table, 0, table.len())
+}
+
+/// The same as `check_part`, on 2 ^ `depth` threads.
+#[partial]
+fn check_split(table: &[Slot], from: usize, to: usize, depth: u32) -> bool
+    ensures { result ≡ true → specs.table.AllBetween table.now from to }
+{
+    if depth == 0 || to <= from {
+        return check_part(table, from, to);
+    }
+    let middle = from + (to - from) / 2;
+    let deeper = depth - 1;
+    let (low, high) = std::thread::join(
+        || ensures { result ≡ true → specs.table.AllBetween table.now from.now middle.now }
+        { check_split(table, from, middle, deeper) },
+        || ensures { result ≡ true → specs.table.AllBetween table.now middle.now to.now }
+        { check_split(table, middle, to, deeper) },
+    );
+    low && high
+}
+
+/// The same as `check`, on 2 ^ `depth` threads. The promise is the same too.
+#[partial]
+pub fn check_on_threads(table: &[Slot], depth: u32) -> bool
+    ensures { result ≡ true → specs.rules.NeverLoses }
+{
+    if !start_listed(table) {
+        return false;
+    }
+    check_split(table, 0, table.len(), depth)
+}
+
+fn holes(table: &[Slot], hints: u64, board: &[u64], bag: Bag, sent: Piece, tally: (u64, u64), moved: &mut Vec<u64>, next: &mut Vec<u64>, room: &mut Vec<u64>) -> (u64, u64) {
+    if !has(bag, sent) {
+        return tally;
+    }
+    let good = answered(table, hints % 256, board, bag, sent, moved, next, room);
+    (tally.0.wrapping_add(1), if good { tally.1 } else { tally.1.wrapping_add(1) })
+}
+
+/// How many questions (a position, and a piece left in its bag) the table has, and how many of them it has no good answer to.
+/// Only for tests and for a message after a no: nothing is promised.
+pub fn count_holes(table: &[Slot]) -> (u64, u64) {
+    let mut board = Vec::new();
+    let mut moved = Vec::new();
+    let mut next = Vec::new();
+    let mut room = Vec::new();
+    let mut tally = (0, 0);
+    let mut at = 0;
+    while at < table.len() {
+        let slot = table[at];
+        unpack(slot, &mut board);
+        let bag = bag_of(slot.high / 4294967296);
+        tally = holes(table, slot.hints / 1, &board, bag, Piece::I, tally, &mut moved, &mut next, &mut room);
+        tally = holes(table, slot.hints / 256, &board, bag, Piece::O, tally, &mut moved, &mut next, &mut room);
+        tally = holes(table, slot.hints / 65536, &board, bag, Piece::T, tally, &mut moved, &mut next, &mut room);
+        tally = holes(table, slot.hints / 16777216, &board, bag, Piece::S, tally, &mut moved, &mut next, &mut room);
+        tally = holes(table, slot.hints / 4294967296, &board, bag, Piece::Z, tally, &mut moved, &mut next, &mut room);
+        tally = holes(table, slot.hints / 1099511627776, &board, bag, Piece::J, tally, &mut moved, &mut next, &mut room);
+        tally = holes(table, slot.hints / 281474976710656, &board, bag, Piece::L, tally, &mut moved, &mut next, &mut room);
+        at += 1;
+    }
+    tally
+}

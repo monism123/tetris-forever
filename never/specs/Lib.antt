@@ -1,0 +1,5 @@
+-- The rules and the promise are in Rules.antt.
+pub mod Rules
+pub mod Table
+pub use Rattle.never.specs.Rules as rules
+pub use Rattle.never.specs.Table as table

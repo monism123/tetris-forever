@@ -1,0 +1,49 @@
+-- How the table of positions is written down. Nobody has to trust this file: it is only a step in the proof.
+
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.never.specs.Rules use State, has, play
+from Rattle.never.types use Bag, I, J, L, O, Piece, S, Slot, T, Z
+from RattleGenerated.Prelude use List, Some, [], cond, eqb, leb, true, ◌++◌, ◌∷◌, ◌≡◌
+
+from native.List use get_elem?
+
+-- Up to six rows are packed into one number, ten bits each, the lowest row first.
+abbrev pub rows : (key count : ℕ) → List ℕ
+rows key zero = []
+rows key (suc count) = bit_and key 1023 ∷ rows (key / 1024) count
+
+abbrev pub six : ℕ → ℕ
+six n = cond (leb n 6) n 6
+
+abbrev pub board : (low middle high count : ℕ) → List ℕ
+board low middle high count = rows low (six count) ++ (rows middle (six (count - 6)) ++ rows high (count - 12))
+
+abbrev pub bag : ℕ → Bag
+bag n = record {
+  i = eqb (n % 2) 1; o = eqb (n / 2 % 2) 1; t = eqb (n / 4 % 2) 1; s = eqb (n / 8 % 2) 1;
+  z = eqb (n / 16 % 2) 1; j = eqb (n / 32 % 2) 1; l = eqb (n / 64 % 2) 1;
+}
+
+abbrev pub position : List ℕ → Bag → State
+position rows left = record { board = rows; bag = left; }
+
+-- The third number holds rows 13 to 15 (30 bits), the bag from bit 32 and the number of rows from bit 40.
+abbrev pub state : Slot → State
+state slot = position (board slot.low slot.middle slot.high (slot.high / 1099511627776)) (bag (slot.high / 4294967296))
+
+-- One position is on the table.
+abbrev pub Listed : List Slot → State → Type 0
+Listed table s = (k : ℕ) × (slot : Slot) × (get_elem? table k ≡ Some slot) × (state slot ≡ s)
+
+-- The player can answer `sent` and stay on the table.
+abbrev pub Answered : List Slot → State → Piece → Type 0
+Answered table s sent =
+    (turn column : ℕ) × (next : State) × (play s sent turn column ≡ Some next) × Listed table next
+
+abbrev pub AllAnswered : List Slot → State → Type 0
+AllAnswered table s = (sent : Piece) → has s.bag sent ≡ true → Answered table s sent
+
+-- Everything has an answer in the places from `from` up to `to`.
+abbrev pub AllBetween : List Slot → (from_ to : ℕ) → Type 0
+AllBetween table from_ to =
+    (k : ℕ) → from_ ≤ k → k < to → (slot : Slot) → get_elem? table k ≡ Some slot → AllAnswered table (state slot)

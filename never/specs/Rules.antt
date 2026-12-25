@@ -1,0 +1,120 @@
+-- The rules of the game, and the promise. This is the file to read.
+-- There is no hold and no preview: each piece has to be dropped as it comes.
+
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌*◌, ◌+◌, ◌^◌
+from Rattle.never.types use Bag, I, J, L, O, Piece, S, T, Z
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, true, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌
+from native.List use drop
+
+-- A row has ten cells, written as a number from 0 to 1023: the leftmost cell counts 1, the next one 2, then 4, and so on.
+-- A board is a list of rows, from the bottom up.
+abbrev pub Board : Type 0
+Board = List ℕ
+
+abbrev pub full : ℕ
+full = 1023
+
+-- The four ways to turn each piece, in the leftmost column, from the bottom row up.
+abbrev pub shape : Piece → (turn : ℕ) → Board
+shape I turn = cond (eqb turn 0) (15 ∷ []) (1 ∷ 1 ∷ 1 ∷ 1 ∷ [])
+shape O turn = 3 ∷ 3 ∷ []
+shape T turn = cond (eqb turn 0) (7 ∷ 2 ∷ []) (cond (eqb turn 1) (1 ∷ 3 ∷ 1 ∷ []) (cond (eqb turn 2) (2 ∷ 7 ∷ []) (2 ∷ 3 ∷ 2 ∷ [])))
+shape S turn = cond (eqb turn 0) (3 ∷ 6 ∷ []) (2 ∷ 3 ∷ 1 ∷ [])
+shape Z turn = cond (eqb turn 0) (6 ∷ 3 ∷ []) (1 ∷ 3 ∷ 2 ∷ [])
+shape J turn = cond (eqb turn 0) (7 ∷ 1 ∷ []) (cond (eqb turn 1) (1 ∷ 1 ∷ 3 ∷ []) (cond (eqb turn 2) (4 ∷ 7 ∷ []) (3 ∷ 2 ∷ 2 ∷ [])))
+shape L turn = cond (eqb turn 0) (7 ∷ 4 ∷ []) (cond (eqb turn 1) (3 ∷ 1 ∷ 1 ∷ []) (cond (eqb turn 2) (1 ∷ 7 ∷ []) (2 ∷ 2 ∷ 3 ∷ [])))
+
+-- Moves a piece to the right.
+abbrev pub across : (column : ℕ) → Board → Board
+across column [] = []
+across column (row ∷ rows) = row * 2 ^ column ∷ across column rows
+
+-- Is all of it between the walls?
+abbrev pub between_walls : Board → Bool
+between_walls [] = true
+between_walls (row ∷ rows) = ltb row 1024 && between_walls rows
+
+-- Does a piece overlap nothing?
+abbrev pub free : (board piece : Board) → Bool
+free _ [] = true
+free [] (_ ∷ _) = true
+free (row ∷ board) (cells ∷ piece) = eqb (bit_and row cells) 0 && free board piece
+
+-- The row where a piece stops, if it falls straight down from `height`.
+abbrev pub fall : (board piece : Board) → (height : ℕ) → ℕ
+fall board piece zero = zero
+fall board piece (suc below) = cond (free (drop below board) piece) (fall board piece below) (suc below)
+
+-- Adds a piece to the board, with its lowest row at `height`.
+abbrev pub add : (height : ℕ) → (board piece : Board) → Board
+add zero board [] = board
+add zero [] (cells ∷ piece) = cells ∷ add zero [] piece
+add zero (row ∷ board) (cells ∷ piece) = bit_or row cells ∷ add zero board piece
+add (suc height) (row ∷ board) piece = row ∷ add height board piece
+add (suc height) [] piece = 0 ∷ add height [] piece
+
+-- Takes away the full rows.
+abbrev pub clear : Board → Board
+clear [] = []
+clear (row ∷ board) = cond (eqb row full) (clear board) (row ∷ clear board)
+
+-- Drops a piece. `None`: it doesn't go between the walls there, or it would stick out above row 20.
+abbrev pub drop_piece : Board → Board → Option Board
+drop_piece board piece =
+    cond (between_walls piece && leb (fall board piece (length board) + length piece) 20)
+      (Some (clear (add (fall board piece (length board)) board piece))) None
+
+-- The bag holds each piece once. When it's empty, a new one is opened.
+abbrev pub has : Bag → Piece → Bool
+has bag I = bag.i
+has bag O = bag.o
+has bag T = bag.t
+has bag S = bag.s
+has bag Z = bag.z
+has bag J = bag.j
+has bag L = bag.l
+
+abbrev pub without : Bag → Piece → Bag
+without bag I = record { i = false; o = bag.o; t = bag.t; s = bag.s; z = bag.z; j = bag.j; l = bag.l; }
+without bag O = record { i = bag.i; o = false; t = bag.t; s = bag.s; z = bag.z; j = bag.j; l = bag.l; }
+without bag T = record { i = bag.i; o = bag.o; t = false; s = bag.s; z = bag.z; j = bag.j; l = bag.l; }
+without bag S = record { i = bag.i; o = bag.o; t = bag.t; s = false; z = bag.z; j = bag.j; l = bag.l; }
+without bag Z = record { i = bag.i; o = bag.o; t = bag.t; s = bag.s; z = false; j = bag.j; l = bag.l; }
+without bag J = record { i = bag.i; o = bag.o; t = bag.t; s = bag.s; z = bag.z; j = false; l = bag.l; }
+without bag L = record { i = bag.i; o = bag.o; t = bag.t; s = bag.s; z = bag.z; j = bag.j; l = false; }
+
+abbrev pub new_bag : Bag
+new_bag = record { i = true; o = true; t = true; s = true; z = true; j = true; l = true; }
+
+abbrev pub any : Bag → Bool
+any bag = bag.i || bag.o || bag.t || bag.s || bag.z || bag.j || bag.l
+
+abbrev pub take_out : Bag → Piece → Bag
+take_out bag p = cond (any (without bag p)) (without bag p) new_bag
+
+-- What the player has to deal with: the board, and the pieces that are left in the bag.
+pub record State : Type 0 where
+  pub board : Board
+  pub bag : Bag
+
+abbrev pub after : Option Board → Bag → Option State
+after None bag = None
+after (Some board) bag = Some (record { board = board; bag = bag; })
+
+-- One turn: the villain has sent `sent`, and the player drops it, turned `turn` times and `column` columns from the left wall.
+-- `None` if that isn't allowed, or if it loses.
+abbrev pub play : State → (sent : Piece) → (turn column : ℕ) → Option State
+play s sent turn column = after (drop_piece s.board (across column (shape sent turn))) (take_out s.bag sent)
+
+abbrev pub start : State
+start = record { board = []; bag = new_bag; }
+
+-- The villain sends any piece that's left in the bag, and the player, who sees only that piece, has a good answer. `turns` times in a row.
+abbrev pub Survives : (turns : ℕ) → State → Type 0
+Survives zero s = Unit {0}
+Survives (suc turns) s =
+    (sent : Piece) → has s.bag sent ≡ true
+    → (turn column : ℕ) × (next : State) × (play s sent turn column ≡ Some next) × Survives turns next
+
+abbrev pub NeverLoses : Type 0
+NeverLoses = (turns : ℕ) → Survives turns start

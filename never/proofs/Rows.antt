@@ -1,0 +1,113 @@
+-- The board: what the code's loops keep true.
+from RattleGenerated.Prelude use ThisTarget
+mod Rows ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, eqb, false, inl, inr, length, ltb, refl, true, ◌&&◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from native.List use drop, get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.never.specs.Rules use add, between_walls, free
+from Rattle.never.crate.needs use
+    between_walls-returns-goal, between_walls-returns-then-piece-ge1024-goal, free-returns-goal, free-returns-then-board-ne0-goal,
+    free-returns-then-height-len-goal, landed_row-returns-goal, landed_row-returns-then-at-height-goal,
+    landed_row-returns-then-at-len-2-goal, landed_row-returns-then-at-len-goal
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+
+pub nothing_left : (all : List ℕ) (k : ℕ) → length all ≤ k → drop k all ≡ []
+nothing_left [] zero _ = refl
+nothing_left [] (suc _) _ = refl
+nothing_left (_ ∷ _) zero h = absurd omega
+nothing_left (_ ∷ all) (suc k) h = nothing_left all k (omega h)
+
+free_nothing : (piece : List ℕ) → free [] piece ≡ true
+free_nothing [] = refl
+free_nothing (_ ∷ _) = refl
+
+no : (n : ℕ) → (n ≡ 0 → ⊥) → eqb n 0 ≡ false
+no n h = grind
+yes_ : (n : ℕ) → n ≡ 0 → eqb n 0 ≡ true
+yes_ n h = grind
+
+pub free-returns-then-height-len {𝓁} : free-returns-then-height-len-goal {𝓁}
+free-returns-then-height-len known =
+    let h : length known.args.board.now ≤ known.args.height + known.args.i = omega only (known.if-height-len.is, known.len-2.ensures.value) in
+    sym (ap (λ b. free b (drop known.args.i known.args.piece.now)) (nothing_left known.args.board.now _ h) ∙ free_nothing _)
+
+mod _ (board piece : List ℕ) (h i row cells : ℕ) (at : get_elem? board (h + i) ≡ Some row) (at' : get_elem? piece i ≡ Some cells) where
+  pub opened : free (drop (h + i) board) (drop i piece) ≡ (eqb (bit_and row cells) 0 && free (drop (h + i + 1) board) (drop (i + 1) piece))
+  opened = λ k. free (drop_next board (h + i) at k) (drop_next piece i at' k)
+
+pub free-returns-then-board-ne0 {𝓁} : free-returns-then-board-ne0-goal {𝓁}
+free-returns-then-board-ne0 known =
+    sym (opened known.args.board.now known.args.piece.now known.args.height known.args.i _ _ known.element-board.is known.element-piece.is
+      ∙ ap (λ b. b && free (drop (known.args.height + known.args.i + 1) known.args.board.now) (drop (known.args.i + 1) known.args.piece.now)) (no _ known.if-board-ne0.is))
+
+pub free-returns {𝓁} : free-returns-goal {𝓁}
+free-returns known =
+    let places : known.args.height + (known.args.i + 1) ≡ known.args.height + known.args.i + 1 = omega in
+    sym (opened known.args.board.now known.args.piece.now known.args.height known.args.i _ _ known.element-board.is known.element-piece.is
+      ∙ ap (λ b. b && free (drop (known.args.height + known.args.i + 1) known.args.board.now) (drop (known.args.i + 1) known.args.piece.now)) (yes_ _ known.if-board-ne0.is)
+      ∙ ap (λ n. free (drop n known.args.board.now) (drop (known.args.i + 1) known.args.piece.now)) (sym places)
+      ∙ sym known.free.ensures.value)
+
+pub between_walls-returns-then-piece-ge1024 {𝓁} : between_walls-returns-then-piece-ge1024-goal {𝓁}
+between_walls-returns-then-piece-ge1024 known =
+    let high = known.if-piece-ge1024.is in
+    let v = known.element-piece.value in
+    let e : ltb v 1024 ≡ false = grind only high in
+    sym (ap between_walls (drop_next known.args.piece.now known.args.i known.element-piece.is) ∙ ap (λ b. b && between_walls (drop (known.args.i + 1) known.args.piece.now)) e)
+
+pub between_walls-returns {𝓁} : between_walls-returns-goal {𝓁}
+between_walls-returns known =
+    let low = known.if-piece-ge1024.is in
+    let v = known.element-piece.value in
+    let e : ltb v 1024 ≡ true = grind only low in
+    known.between_walls.ensures.value ∙
+    sym (ap between_walls (drop_next known.args.piece.now known.args.i known.element-piece.is) ∙ ap (λ b. b && between_walls (drop (known.args.i + 1) known.args.piece.now)) e)
+
+-- ---- a landing piece
+
+nothing_added : (rest : List ℕ) → add zero rest [] ≡ rest
+nothing_added [] = refl
+nothing_added (_ ∷ _) = refl
+
+pub landed_row-returns-then-at-height {𝓁} : landed_row-returns-then-at-height-goal {𝓁}
+landed_row-returns-then-at-height known =
+    let at = known.args.at in let height = known.args.height in let board = known.args.board.now in let piece = known.args.piece.now in
+    let low = known.if-at-height.is in
+    let one : height - at ≡ suc (height - (at + 1)) = omega only low in
+    let two : at - height ≡ (at + 1) - height = omega only low in
+    λ k. add (one k) (drop_next board at known.element-board.is k) (drop (two k) piece)
+
+pub landed_row-returns-then-at-len {𝓁} : landed_row-returns-then-at-len-goal {𝓁}
+landed_row-returns-then-at-len known =
+    let at = known.args.at in let height = known.args.height in let board = known.args.board.now in let piece = known.args.piece.now in
+    let past = known.if-at-height.is in let over = known.if-at-len.is in let is = known.len.ensures.value in
+    let one : height - at ≡ 0 = omega only past in
+    let two : height - (at + 1) ≡ 0 = omega only past in
+    let none = nothing_left piece (at - height) (omega only (over, is)) in
+    let none' = nothing_left piece ((at + 1) - height) (omega only (over, is, past)) in
+    (λ k. add (one k) (drop_next board at known.element-board.is k) (none k))
+    ∙ ap (λ b. known.element-board.value ∷ b) (sym ((λ k. add (two k) (drop (at + 1) board) (none' k)) ∙ nothing_added (drop (at + 1) board)))
+
+pub landed_row-returns-then-at-len-2 {𝓁} : landed_row-returns-then-at-len-2-goal {𝓁}
+landed_row-returns-then-at-len-2 known =
+    let at = known.args.at in let height = known.args.height in let board = known.args.board.now in let piece = known.args.piece.now in
+    let past = known.if-at-height.is in let over = known.if-at-len-2.is in let is = known.len-2.ensures.value in
+    let one : height - at ≡ 0 = omega only past in
+    let two : 0 ≡ height - (at + 1) = omega only past in
+    let three : at - height + 1 ≡ (at + 1) - height = omega only past in
+    let none = nothing_left board at (omega only (over, is)) in
+    let none' = nothing_left board (at + 1) (omega only (over, is)) in
+    (λ k. add (one k) (none k) (drop_next piece (at - height) known.element-piece.is k))
+    ∙ λ k. known.element-piece.value ∷ add (two k) (sym none' k) (drop (three k) piece)
+
+pub landed_row-returns {𝓁} : landed_row-returns-goal {𝓁}
+landed_row-returns known =
+    let at = known.args.at in let height = known.args.height in let board = known.args.board.now in let piece = known.args.piece.now in
+    let past = known.if-at-height.is in
+    let one : height - at ≡ 0 = omega only past in
+    let two : 0 ≡ height - (at + 1) = omega only past in
+    let three : at - height + 1 ≡ (at + 1) - height = omega only past in
+    (λ k. add (one k) (drop_next board at known.element-board.is k) (drop_next piece (at - height) known.element-piece.is k))
+    ∙ λ k. bit_or known.element-board.value known.element-piece.value ∷ add (two k) (drop (at + 1) board) (drop (three k) piece)

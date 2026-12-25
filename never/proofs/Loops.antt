@@ -1,0 +1,171 @@
+-- What the loops keep true.
+from RattleGenerated.Prelude use ThisTarget
+mod Loops ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, eqb, false, inl, inr, length, refl, true, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from native.List use drop, get_elem?
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Traits.CmpLists use nat_eq_is_eqb, same_if_list_eq
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.never.crate.needs use
+    add_rows-loop-left-preserved-goal, add_rows-returns-goal, all_answered-returns-goal, check-returns-goal, check_on_threads-returns-goal, check_part-loop-at-preserved-goal,
+    check_part-returns-goal, place-loop-left-preserved-goal, place-returns-goal, same_rows-returns-goal,
+    settle-loop-at-preserved-goal, settle-returns-goal, start_listed-returns-goal
+from Rattle.never.crate.proofs.Rows use nothing_left
+from Rattle.never.specs.Rules use NeverLoses, State, Survives, across, add, clear, has, new_bag, start
+from Rattle.never.specs.Table use AllAnswered, AllBetween, Answered, Listed, position, rows, state
+from Rattle.never.types use I, J, L, O, Piece, S, Slot, T, Z
+
+yes_ : (n m : ℕ) → n ≡ m → eqb n m ≡ true
+yes_ n m e = grind
+
+no : (n m : ℕ) → (n ≡ m → ⊥) → eqb n m ≡ false
+no n m e = grind
+
+-- ---- settle
+
+abbrev Rest : (board piece : List ℕ) → (height at : ℕ) → List ℕ
+Rest board piece height at = add (height - at) (drop at board) (drop (at - height) piece)
+
+cleared_away : (row : ℕ) (rest : List ℕ) → row ≡ 1023 → clear (row ∷ rest) ≡ clear rest
+cleared_away row rest e = ap (λ b. cond b (clear rest) (row ∷ clear rest)) (yes_ _ _ e)
+
+kept : (row : ℕ) (rest : List ℕ) → (row ≡ 1023 → ⊥) → clear (row ∷ rest) ≡ row ∷ clear rest
+kept row rest e = ap (λ b. cond b (clear rest) (row ∷ clear rest)) (no _ _ e)
+
+pub settle-loop-at-preserved {𝓁} : settle-loop-at-preserved-goal {𝓁}
+settle-loop-at-preserved known =
+    let board = known.args.board.now in let piece = known.args.piece.now in let height = known.args.height in
+    let at = known.loop-at.at in let out = known.loop-at.out in let row = known.landed_row-row.result in
+    let next = Rest board piece height (at + 1) in
+    let e = known.landed_row-row.ensures.value in
+    let place : known.at.result ≡ at + 1 = known.at.is in
+    let inside : known.at.result ≤ length board + length piece = elim known.after-if-at-len-2.branch [
+        inl way ↦ omega only (place, way.if-at-len.is, known.len.ensures.value)
+      | inr way ↦ omega only (place, way.if-at-height.is, way.len-else-at-len.ensures.value, known.requires.low) ] in
+    (inside, elim known.if-row-ne1023.branch [
+        inl way ↦
+          (λ k. (way.out-is ∙ way.push.ensures.value) k ++ clear (Rest board piece height (place k)))
+          ∙ append_assoc out [ row ] (clear next)
+          ∙ ap (λ r. out ++ r) (sym (ap clear e ∙ kept row next way.if-row-ne1023.is))
+          ∙ known.loop-at.invariant.1
+      | inr way ↦
+          (λ k. way.out-is k ++ clear (Rest board piece height (place k)))
+          ∙ ap (λ r. out ++ r) (sym (ap clear e ∙ cleared_away row next way.if-row-ne1023.is))
+          ∙ known.loop-at.invariant.1 ])
+
+pub settle-returns {𝓁} : settle-returns-goal {𝓁}
+settle-returns known =
+    let board = known.args.board.now in let piece = known.args.piece.now in let height = known.args.height in
+    let at = known.loop-at.at in let out = known.loop-at.out in
+    let one : height - at ≡ 0 = omega only (known.if-at-height.is) in
+    let two = nothing_left board at (omega only (known.if-at-len.is, known.len.ensures.value)) in
+    let three = nothing_left piece (at - height) (omega only (known.if-at-height.is, known.len-else-at-len.ensures.value)) in
+    known.end-out ∙ sym (append-nil out)
+    ∙ ap (λ r. out ++ r) (sym (λ k. clear (add (one k) (two k) (three k))))
+    ∙ known.loop-at.invariant.1
+
+-- ---- rows, and pieces moved to the right
+
+pub add_rows-loop-left-preserved {𝓁} : add_rows-loop-left-preserved-goal {𝓁}
+add_rows-loop-left-preserved known =
+    let out = known.loop-left.out in let rest = known.loop-left.rest in let left = known.loop-left.left in
+    let count : left ≡ suc known.left.result = omega only (known.left.is, known.loop-left-test.is) in
+    (λ k. known.push.ensures.value k ++ rows (known.rest.is k) known.left.result)
+    ∙ append_assoc out [ bit_and rest 1023 ] (rows (rest / 1024) known.left.result)
+    ∙ ap (λ n. out ++ rows rest n) (sym count)
+    ∙ known.loop-left.invariant
+
+pub add_rows-returns {𝓁} : add_rows-returns-goal {𝓁}
+add_rows-returns known =
+    let out = known.loop-left.out in
+    let none : 0 ≡ known.loop-left.left = omega only known.loop-left-test.is in
+    known.end-out ∙ sym (append-nil out) ∙ ap (λ n. out ++ rows known.loop-left.rest n) none ∙ known.loop-left.invariant
+
+pub place-loop-left-preserved {𝓁} : place-loop-left-preserved-goal {𝓁}
+place-loop-left-preserved known =
+    let out = known.loop-left.out in let rest = known.loop-left.rest in let left = known.loop-left.left in
+    let column = known.args.column in let v = bit_and rest 1023 in
+    let count : left ≡ suc known.left.result = omega only (known.left.is, known.loop-left-test.is) in
+    (λ k. (known.push.ensures.value ∙ ap (λ b. out ++ [ v * b ]) known.power-by.ensures.value) k
+        ++ across column (rows (known.rest.is k) known.left.result))
+    ∙ append_assoc out [ v * 2 ^ column ] (across column (rows (rest / 1024) known.left.result))
+    ∙ ap (λ n. out ++ across column (rows rest n)) (sym count)
+    ∙ known.loop-left.invariant
+
+pub place-returns {𝓁} : place-returns-goal {𝓁}
+place-returns known =
+    let out = known.loop-left.out in
+    let none : 0 ≡ known.loop-left.left = omega only known.loop-left-test.is in
+    known.end-out ∙ sym (append-nil out) ∙ ap (λ n. out ++ across known.args.column (rows known.loop-left.rest n)) none ∙ known.loop-left.invariant
+
+same_number : (x y : ℕ) → eqb x y ≡ true → x ≡ y
+same_number x y e = grind
+
+pub same_rows-returns {𝓁} : same_rows-returns-goal {𝓁}
+same_rows-returns known e =
+    same_if_list_eq eqb known.args.a.now known.args.b.now
+      (subst (λ eq. list_eq eq known.args.a.now known.args.b.now ≡ true) nat_eq_is_eqb (sym known.eq.ensures.value ∙ e))
+      same_number
+
+-- ---- check
+
+pub all_answered-returns {𝓁} : all_answered-returns-goal {𝓁}
+all_answered-returns known _ I = known.answered_if_sent.ensures.value known.if-not-answered_if_sent.is
+all_answered-returns known _ O = known.answered_if_sent-2.ensures.value known.if-not-answered_if_sent-2.is
+all_answered-returns known _ T = known.answered_if_sent-3.ensures.value known.if-not-answered_if_sent-3.is
+all_answered-returns known _ S = known.answered_if_sent-4.ensures.value known.if-not-answered_if_sent-4.is
+all_answered-returns known _ Z = known.answered_if_sent-5.ensures.value known.if-not-answered_if_sent-5.is
+all_answered-returns known _ J = known.answered_if_sent-6.ensures.value known.if-not-answered_if_sent-6.is
+all_answered-returns known _ L = known.answered_if_sent-7.ensures.value known.if-not-answered_if_sent-7.is
+
+same_some : {x y : Slot} → Some x ≡ Some y → x ≡ y
+same_some e = cc only e
+
+pub check_part-loop-at-preserved {𝓁} : check_part-loop-at-preserved-goal {𝓁}
+check_part-loop-at-preserved known =
+    let table = known.args.table.now in let at = known.loop-at.at in
+    (omega only (known.at.is, known.loop-at.invariant.0),
+      λ k from_here h slot e.
+        let cases : (k < at) ⊎ (k ≡ at) = omega only (h, known.at.is) in
+        elim cases [
+          inl low ↦ known.loop-at.invariant.1 k from_here low slot e
+        | inr top ↦
+            let is : known.element-table.value ≡ slot = same_some (sym known.element-table.is ∙ sym (ap (get_elem? table) top) ∙ e) in
+            subst (AllAnswered table) ((λ k. position ((known.deref.ensures.value ∙ known.unpack.ensures.value) k) (known.bag_of.ensures.value k)) ∙ ap state is)
+              (known.all_answered.ensures.value known.if-not-all_answered.is) ])
+
+pub check_part-returns {𝓁} : check_part-returns-goal {𝓁}
+check_part-returns known _ k from_here h slot e =
+    known.loop-at.invariant.1 k from_here (omega only (h, known.loop-at-test.is)) slot e
+
+pub start_listed-returns {𝓁} : start_listed-returns-goal {𝓁}
+start_listed-returns known e =
+    subst (Listed known.args.table.now) (λ k. position ((known.deref.ensures.value ∙ known.new-board.ensures.value) k) new_bag)
+      (known.listed.ensures.value e)
+
+-- The heart of it: whoever is on a table where everything has an answer, survives any number of turns.
+pub forever : (table : List Slot)
+    → ((k : ℕ) (slot : Slot) → get_elem? table k ≡ Some slot → AllAnswered table (state slot))
+    → (turns : ℕ) (s : State) → Listed table s → Survives turns s
+forever table all zero s _ = tt
+forever table all (suc turns) s (k, slot, there, is) = λ sent sent_ok.
+    let (turn, column, next, played, listed) = subst (AllAnswered table) is (all k slot there) sent sent_ok in
+    (turn, column, next, played, forever table all turns next listed)
+
+pub never_loses : (table : List Slot) (n : ℕ) → n ≡ length table → Listed table start → AllBetween table 0 n → NeverLoses
+never_loses table n is listed all turns =
+    forever table (λ k slot there. all k (omega only) (omega only (at_bound table k there, is)) slot there) turns start listed
+
+pub check-returns {𝓁} : check-returns-goal {𝓁}
+check-returns known e =
+    never_loses known.args.table.now known.len.result known.len.ensures.value
+      (known.start_listed.ensures.value known.if-not-start_listed.is) (known.check_part.ensures.value e)
+
+pub check_on_threads-returns {𝓁} : check_on_threads-returns-goal {𝓁}
+check_on_threads-returns known e =
+    never_loses known.args.table.now known.len.result known.len.ensures.value
+      (known.start_listed.ensures.value known.if-not-start_listed.is) (known.check_split.ensures.value e)

@@ -1,0 +1,18 @@
+-- One whole turn.
+from RattleGenerated.Prelude use ThisTarget
+mod Turns ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌/◌, ◌%◌
+from RattleGenerated.Prelude use Some, ◌≡◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.never.crate.needs use answered-returns-goal
+from Rattle.never.specs.Rules use after, take_out
+from Rattle.never.specs.Table use position
+
+pub answered-returns {𝓁} : answered-returns-goal {𝓁}
+answered-returns known e =
+    let landed = known.dropped.ensures.value known.if-not-dropped.is in
+    (known.args.hint / 10, known.args.hint % 10, position known.deref.result.now known.take_out.result,
+      ap (λ b. after b (take_out known.args.bag known.args.sent)) landed
+        ∙ λ k. Some (position (sym known.deref.ensures.value k) (sym known.take_out.ensures.value k)),
+      known.listed.ensures.value e)

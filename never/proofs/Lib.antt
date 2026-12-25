@@ -1,0 +1,13 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Rows
+pub from Rattle.never.crate.proofs.Rows use between_walls-returns, between_walls-returns-then-piece-ge1024, free-returns, free-returns-then-board-ne0, free-returns-then-height-len, landed_row-returns, landed_row-returns-then-at-height, landed_row-returns-then-at-len, landed_row-returns-then-at-len-2
+
+pub mod Turns
+pub from Rattle.never.crate.proofs.Turns use answered-returns
+
+pub mod Loops
+pub from Rattle.never.crate.proofs.Loops use add_rows-loop-left-preserved, add_rows-returns, all_answered-returns, check-returns, check_on_threads-returns, check_part-loop-at-preserved, check_part-returns, place-loop-left-preserved, place-returns, same_rows-returns, settle-loop-at-preserved, settle-returns, start_listed-returns
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

@@ -1,0 +1,100 @@
+//! nohold [--threads N] TABLE: reads a strategy for Tetris without hold or preview, and runs the proven checker on it.
+//! `never::check` and `never::check_on_threads` are proven: if one says yes, the player never loses, whatever was read. This file only reads the table and prints.
+//! A table is a file of 32-byte places: four little-endian u64, as in `Slot` in never/src/lib.rt. tools/convert.cpp writes it.
+
+#![dialect(Rust)]
+
+use never::Slot;
+use std::fs::File;
+use std::io::Read;
+
+fn number(bytes: &[u8], at: usize) -> u64 {
+    let mut n: u64 = 0;
+    let mut i = 8;
+    while i > 0 {
+        i -= 1;
+        n = (n << 8) | (bytes[at + i] as u64);
+    }
+    n
+}
+
+fn stop(message: &str) -> ! {
+    eprintln!("nohold: {message}");
+    std::process::exit(2)
+}
+
+fn read_table(name: &str) -> Vec<Slot> {
+    let size = match std::fs::metadata(name) {
+        Ok(about) => about.len() as usize,
+        Err(_) => stop("can't find the table"),
+    };
+    let mut file = match File::open(name) {
+        Ok(file) => file,
+        Err(_) => stop("can't open the table"),
+    };
+    let mut table: Vec<Slot> = Vec::with_capacity(size / 32);
+    let mut bytes: Vec<u8> = vec![0; 1048576];
+    let mut have: usize = 0;
+    loop {
+        let got = match file.read(&mut bytes[have..]) {
+            Ok(got) => got,
+            Err(_) => stop("can't read the table"),
+        };
+        if got == 0 {
+            break;
+        }
+        have += got;
+        let mut at = 0;
+        while at + 32 <= have {
+            table.push(Slot {
+                low: number(&bytes, at),
+                middle: number(&bytes, at + 8),
+                high: number(&bytes, at + 16),
+                hints: number(&bytes, at + 24),
+            });
+            at += 32;
+        }
+        let mut kept = 0;
+        while at < have {
+            bytes[kept] = bytes[at];
+            kept += 1;
+            at += 1;
+        }
+        have = kept;
+    }
+    if have != 0 {
+        stop("the table's size isn't a multiple of 32 bytes");
+    }
+    table
+}
+
+fn main() {
+    let names: Vec<String> = std::env::args().skip(1).collect();
+    if names.len() == 2 && names[0] == "--count" {
+        let table = read_table(&names[1]);
+        let (asked, holes) = never::count_holes(&table);
+        println!("{} places, {} questions, {} without a good answer. This count is no proof.", table.len(), asked, holes);
+        return;
+    }
+    // The number of threads is 2 ^ depth.
+    let mut depth: u32 = 0;
+    if names.len() == 3 && names[0] == "--threads" {
+        let threads: u32 = match names[1].parse() {
+            Ok(threads) => threads,
+            Err(_) => stop("--threads needs a number"),
+        };
+        while depth < 8 && (2u32 << depth) <= threads {
+            depth += 1;
+        }
+    } else if names.len() != 1 {
+        stop("usage: nohold [--threads N] TABLE, or nohold --count TABLE");
+    }
+    let table = read_table(&names[names.len() - 1]);
+    let good = if depth == 0 { never::check(&table) } else { never::check_on_threads(&table, depth) };
+    if good {
+        println!("YES. PROVEN: with this strategy the player never loses, without hold or preview ({} places in the table).", table.len());
+    } else {
+        println!("NO. NOT PROVEN: this table has a hole.");
+        std::process::exit(1);
+    }
+}
