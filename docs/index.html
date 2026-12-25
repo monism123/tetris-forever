@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>This Tetris bot can't lose</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="This Tetris bot can't lose. Pick its pieces.">
+<!-- The address of this page: only here. The share button takes it from this line too. -->
+<meta property="og:image" content="https://monism123.github.io/tetris-forever/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A messy stack of blocks with two eyes peeking over it, and the words: This Tetris bot can't lose.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="This Tetris bot can't lose">
+<meta property="og:description" content="Pick its pieces.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:creator" content="@monism123">
+<meta name="theme-color" content="#14110f">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src data:; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2314110f'/%3E%3Ccircle cx='10.500' cy='16' r='5.500' fill='%23f6ecd9'/%3E%3Ccircle cx='21.500' cy='16' r='5.500' fill='%23f6ecd9'/%3E%3Ccircle cx='12' cy='18' r='2.500' fill='%2314110f'/%3E%3Ccircle cx='23' cy='18' r='2.500' fill='%2314110f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<link rel="modulepreload" href="engine.js">
+</head>
+<body>
+<h1>This Tetris bot can't lose. <em>Pick its pieces.</em></h1>
+<main>
+  <div id="stage">
+    <div id="well">
+      <svg id="eyes" viewBox="0 0 64 30" aria-hidden="true"><g><circle cx="17" cy="17" r="13"/><circle cx="47" cy="17" r="13"/></g><g id="pupils"><circle cx="17" cy="17" r="5.500"/><circle cx="47" cy="17" r="5.500"/></g></svg>
+      <canvas id="board" role="img" aria-label="The board, 10 wide and 20 tall"></canvas>
+      <div id="load" hidden><i></i></div>
+      <p id="end" role="alert" hidden></p>
+    </div>
+    <button id="share" hidden>Share</button>
+  </div>
+  <dl id="counts"><div><dd id="pieces">0</dd><dt>pieces survived</dt></div><div><dd id="lines">0</dd><dt>lines cleared</dt></div></dl>
+  <div id="bag" role="group" aria-label="Pieces left in the bag"></div>
+  <div id="acts"><button id="nasty" title="Key 8 or Space">Worst piece</button><button id="auto" title="Key A" aria-pressed="false">Autoplay</button></div>
+</main>
+<footer><a href="https://github.com/monism123/tetris-forever#the-proof" target="_blank" rel="noopener">Why it can't lose</a><a href="https://github.com/monism123/tetris-forever" target="_blank" rel="noopener">Code and proof</a><a href="https://x.com/monism123" target="_blank" rel="noopener">made by @monism123</a></footer>
+<noscript>This page needs JavaScript.</noscript>
+<script type="module" src="game.js"></script>
+</body>
+</html>
