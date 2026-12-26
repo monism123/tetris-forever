@@ -1,5 +1,5 @@
 import { TURNS, FULL, key } from './engine.js';
-const $ = id => document.getElementById(id), COLOR = ['#f3e9d6', '#f5b52e', '#c26be8', '#3ecf8e', '#ff5a36', '#4b7dff', '#3cc6e0'];
+const $ = id => document.getElementById(id), COLOR = ['#3cc6e0', '#f7cf3a', '#b765ea', '#46cf6e', '#ee3f4c', '#4b74ff', '#ff9430'];
 const NAMES = 'IOTSZJL', FACE = [0, 2, 3, 7, 9, 11, 15], calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const left = (bag, p) => bag & ~(1 << p) || FULL, clock = () => performance.now();
 
